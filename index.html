@@ -3,16 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>计时</title>
+  <title>全屏大字计时器</title>
   <style>
     :root{
+      /* 可调主题变量（会被设置面板覆盖并持久化） */
       --bg:#0a0a0a;
       --fg:#f2f2f2;
       --muted:rgba(242,242,242,.65);
       --panel:rgba(255,255,255,.06);
       --panel2:rgba(255,255,255,.10);
       --border:rgba(255,255,255,.12);
+
+      /* 默认由 theme.timeSizePx 覆盖为 px；此处为兜底 */
+      --timeSize: 180px;
+      --timeColor: #f2f2f2;
     }
+
     *{box-sizing:border-box}
     body{
       margin:0;
@@ -33,13 +39,15 @@
       padding:18px;
     }
 
+    /* 大字显示 */
     .time{
       font-variant-numeric: tabular-nums;
       letter-spacing: .02em;
       line-height:1;
       font-weight: 500;
       text-align:center;
-      font-size: clamp(72px, 22vw, 240px);
+      font-size: var(--timeSize);
+      color: var(--timeColor);
       user-select:none;
     }
 
@@ -61,6 +69,7 @@
       font-weight: 600;
       font-size: 14px;
       backdrop-filter: blur(6px);
+      user-select:none;
     }
     button:hover{ background:var(--panel2); }
     button.primary{
@@ -70,6 +79,59 @@
     button.primary:hover{ background:#1f6df1; }
     button:disabled{ opacity:.45; cursor:not-allowed; }
 
+    /* 设置面板：固定高度占位，避免出现/隐藏导致界面移动 */
+    .settings-slot{
+      width: min(720px, 96vw);
+      height: 88px;               /* 固定占位高度：不抖动 */
+      margin-top: 6px;
+      display:flex;
+      justify-content:center;
+      align-items:stretch;
+    }
+    .settings{
+      width: 100%;
+      border:1px solid var(--border);
+      background:var(--panel);
+      border-radius: 14px;
+      padding:10px 12px;
+      display:grid;
+      grid-template-columns: 1.4fr 1fr 1fr;
+      gap:10px;
+      align-items:center;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-2px);
+      transition: opacity .12s ease, transform .12s ease;
+    }
+    .settings.show{
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateY(0);
+    }
+    .set-item{
+      display:flex;
+      flex-direction:column;
+      gap:6px;
+      font-size:12px;
+      color: var(--muted);
+    }
+    .set-row{
+      display:flex;
+      gap:10px;
+      align-items:center;
+      justify-content:space-between;
+    }
+    input[type="range"]{ width:100%; }
+    input[type="color"]{
+      width: 44px;
+      height: 28px;
+      border: 1px solid var(--border);
+      background: transparent;
+      border-radius: 10px;
+      padding: 0;
+      cursor:pointer;
+    }
+
     .laps{
       width: min(720px, 96vw);
       max-height: 28vh;
@@ -77,6 +139,7 @@
       margin-top: 10px;
       border-top:1px solid var(--border);
       padding-top:10px;
+      min-height: 220px;          /* 固定最小高度：列表增减不抖动 */
     }
     .lap{
       display:flex;
@@ -96,7 +159,9 @@
     }
     .lap small{ color:var(--muted); }
 
+    /* 点击空白隐藏/显示 UI（纯大字模式） */
     .hide-ui .controls,
+    .hide-ui .settings-slot,
     .hide-ui .laps{ display:none; }
 
     .hint{
@@ -124,36 +189,71 @@
       <button class="primary" id="startPause">开始</button>
       <button id="lapBtn" disabled>总计</button>
       <button id="splitBtn" disabled>分段</button>
-      <!-- 重置：去掉红色，样式与其他按钮一致 -->
       <button id="resetBtn" disabled>重置</button>
       <button id="fullscreenBtn">全屏</button>
       <button id="toggleDisplayBtn" disabled>总计</button>
-      <!-- 清空记录 -> 清空 -->
       <button id="clearLapsBtn" disabled>清空</button>
+      <button id="settingsBtn">设置</button>
+    </div>
+
+    <!-- 固定占位：面板显示/隐藏不移动 -->
+    <div class="settings-slot">
+      <div class="settings" id="settingsPanel" aria-hidden="true">
+        <div class="set-item">
+          <div>时间大小</div>
+          <div class="set-row">
+            <input id="timeSize" type="range" min="60" max="800" step="1" />
+            <button id="fitBtn" title="自动放大到占满屏幕">占满屏幕</button>
+          </div>
+        </div>
+
+        <div class="set-item">
+          <div>时间颜色</div>
+          <div class="set-row">
+            <input id="timeColor" type="color" />
+            <button id="resetTimeColor" title="恢复默认">默认</button>
+          </div>
+        </div>
+
+        <div class="set-item">
+          <div>背景颜色</div>
+          <div class="set-row">
+            <input id="bgColor" type="color" />
+            <button id="resetBgColor" title="恢复默认">默认</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="laps" id="laps" hidden></div>
   </div>
 
   <div class="hint">
-    快捷键：<kbd>Space</kbd>开始/暂停　
+    快捷键：
+    <kbd>Space</kbd>开始/暂停　
     <kbd>L</kbd>总计　
     <kbd>S</kbd>分段　
     <kbd>T</kbd>切换显示　
     <kbd>R</kbd>重置　
-    <kbd>F</kbd>全屏（点击空白隐藏UI）
+    <kbd>F</kbd>全屏　
+    <kbd>P</kbd>设置
+    （点击空白隐藏UI）
   </div>
 
 <script>
 (() => {
+  // ===================== 计时核心（保留原有全部功能） =====================
   let running = false;
   let lastPerf = 0;
 
+  // 总计时 & 本段计时
   let totalMs = 0;
   let segmentMs = 0;
 
+  // 显示模式：total 或 segment
   let displayMode = "total"; // "total" | "segment"
 
+  // 记录列表
   let laps = [];
 
   // 两套编号：总计 1..n / 分段 1..n
@@ -176,6 +276,7 @@
 
   const pad2 = (n) => String(n).padStart(2, "0");
 
+  // 主屏：默认 mm:ss（超过 59 分钟显示 hh:mm:ss）
   function formatMain(ms){
     const totalS = Math.floor(ms/1000);
     const s = totalS % 60;
@@ -186,6 +287,7 @@
     return `${pad2(m)}:${pad2(s)}`;
   }
 
+  // 列表：带到 1/100 秒
   function formatLap(ms){
     const cs = Math.floor(ms/10) % 100;
     const totalS = Math.floor(ms/1000);
@@ -205,7 +307,7 @@
     $toggleDisplayBtn.disabled = (totalMs===0 && segmentMs===0);
     $clearLapsBtn.disabled = (laps.length===0);
 
-    // 总计模式按钮显示“总计”，分段模式显示“分段”
+    // 你指定的文案规则
     $toggleDisplayBtn.textContent = (displayMode === "total") ? "总计" : "分段";
   }
 
@@ -214,6 +316,7 @@
     $time.textContent = formatMain(msToShow);
     updateButtons();
     renderLaps();
+    saveAll(); // 持久化：状态+主题
   }
 
   function renderLaps(){
@@ -227,7 +330,7 @@
     $laps.innerHTML = laps.map((x) => {
       const label = x.type === "split" ? "分段" : "总计";
 
-      // 关键修改：把“本段”改为“分段{编号}”
+      // “本段” => “分段{编号}”
       const right = x.type === "split"
         ? `分段${x.no} ${formatLap(x.ms)}　|　总计 ${formatLap(x.totalAt)}`
         : `总计 ${formatLap(x.totalAt)}`;
@@ -278,6 +381,7 @@
     running ? pause() : start();
   }
 
+  // 总计：记录总计时间，不重置
   function lap(){
     if (!running) return;
     totalNo += 1;
@@ -291,6 +395,7 @@
     render();
   }
 
+  // 分段：记录本段时间，然后本段清零继续跑（并切到分段显示）
   function split(){
     if (!running) return;
 
@@ -344,6 +449,146 @@
     }catch(e){}
   }
 
+  // ===================== 新增：主题设置（字号/时间颜色/背景颜色/占满屏幕） =====================
+  const THEME_KEY = "timer_theme_v2";
+  const STATE_KEY = "timer_state_v2";
+
+  const $settingsBtn = document.getElementById("settingsBtn");
+  const $settingsPanel = document.getElementById("settingsPanel");
+  const $timeSize = document.getElementById("timeSize");
+  const $fitBtn = document.getElementById("fitBtn");
+  const $timeColor = document.getElementById("timeColor");
+  const $bgColor = document.getElementById("bgColor");
+  const $resetTimeColor = document.getElementById("resetTimeColor");
+  const $resetBgColor = document.getElementById("resetBgColor");
+
+  const DEFAULTS = {
+    bg: "#0a0a0a",
+    timeColor: "#f2f2f2",
+    timeSizePx: 180
+  };
+
+  let theme = {
+    bg: DEFAULTS.bg,
+    timeColor: DEFAULTS.timeColor,
+    timeSizePx: DEFAULTS.timeSizePx,
+    fitFullscreen: false
+  };
+
+  function clamp(n, a, b){ return Math.max(a, Math.min(b, n)); }
+
+  function fitTimeToScreen(){
+    // 目标：让主屏时间尽可能大但不溢出，并给 UI 留空间
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    // 预留上下空间：按钮/设置/列表等（按你的版式留 55% 高度给时间）
+    const maxHeight = vh * 0.55;
+    const maxWidth = vw * 0.96;
+
+    const el = $time;
+    const oldText = el.textContent;
+    const sample = oldText || "00:00";
+    el.textContent = sample;
+
+    // 二分搜索最大字号
+    let lo = 20, hi = 2000;
+    const prevInline = el.style.fontSize;
+
+    while (hi - lo > 1){
+      const mid = Math.floor((lo + hi) / 2);
+      el.style.fontSize = mid + "px";
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= maxWidth && rect.height <= maxHeight){
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+
+    el.style.fontSize = prevInline; // 还原由 CSS 变量控制
+    el.textContent = oldText;
+
+    theme.timeSizePx = clamp(lo, 60, 800);
+    $timeSize.value = String(theme.timeSizePx);
+    document.documentElement.style.setProperty("--timeSize", `${theme.timeSizePx}px`);
+  }
+
+  function applyTheme(){
+    document.documentElement.style.setProperty("--bg", theme.bg);
+    document.documentElement.style.setProperty("--timeColor", theme.timeColor);
+    document.documentElement.style.setProperty("--timeSize", `${theme.timeSizePx}px`);
+
+    if (theme.fitFullscreen){
+      fitTimeToScreen();
+    }
+  }
+
+  function openSettings(force){
+    const show = (typeof force === "boolean") ? force : !$settingsPanel.classList.contains("show");
+    $settingsPanel.classList.toggle("show", show);
+    $settingsPanel.setAttribute("aria-hidden", show ? "false" : "true");
+  }
+
+  function saveTheme(){
+    localStorage.setItem(THEME_KEY, JSON.stringify(theme));
+  }
+
+  function loadTheme(){
+    try{
+      const raw = localStorage.getItem(THEME_KEY);
+      if (!raw) return;
+      const t = JSON.parse(raw);
+      if (t && typeof t === "object"){
+        theme.bg = typeof t.bg === "string" ? t.bg : theme.bg;
+        theme.timeColor = typeof t.timeColor === "string" ? t.timeColor : theme.timeColor;
+        theme.timeSizePx = Number.isFinite(Number(t.timeSizePx)) ? Number(t.timeSizePx) : theme.timeSizePx;
+        theme.timeSizePx = clamp(theme.timeSizePx, 60, 800);
+        theme.fitFullscreen = !!t.fitFullscreen;
+      }
+    }catch(_){}
+  }
+
+  function saveState(){
+    const data = {
+      running,
+      totalMs,
+      segmentMs,
+      displayMode,
+      laps,
+      totalNo,
+      splitNo
+    };
+    localStorage.setItem(STATE_KEY, JSON.stringify(data));
+  }
+
+  function loadState(){
+    try{
+      const raw = localStorage.getItem(STATE_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+
+      running = !!d.running;
+      totalMs = Number(d.totalMs || 0);
+      segmentMs = Number(d.segmentMs || 0);
+      displayMode = (d.displayMode === "segment") ? "segment" : "total";
+      laps = Array.isArray(d.laps) ? d.laps : [];
+      totalNo = Number(d.totalNo || 0);
+      splitNo = Number(d.splitNo || 0);
+
+      if (running){
+        lastPerf = performance.now();
+        tick();
+      }
+    }catch(_){}
+  }
+
+  function saveAll(){
+    saveState();
+    saveTheme();
+  }
+
+  // ===================== 事件绑定（保留原行为） =====================
   $startPause.addEventListener("click", toggleStartPause);
   $lapBtn.addEventListener("click", lap);
   $splitBtn.addEventListener("click", split);
@@ -352,20 +597,94 @@
   $toggleDisplayBtn.addEventListener("click", toggleDisplay);
   $clearLapsBtn.addEventListener("click", clearLaps);
 
+  $settingsBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openSettings();
+  });
+  $settingsPanel.addEventListener("click", (e) => e.stopPropagation());
+
+  // 手动字号：自动适配关闭
+  $timeSize.addEventListener("input", () => {
+    theme.fitFullscreen = false;
+    $fitBtn.textContent = "占满屏幕";
+    theme.timeSizePx = clamp(Number($timeSize.value), 60, 800);
+    applyTheme();
+    saveTheme();
+  });
+
+  // 占满屏幕：开/关
+  $fitBtn.addEventListener("click", () => {
+    theme.fitFullscreen = !theme.fitFullscreen;
+    $fitBtn.textContent = theme.fitFullscreen ? "关闭适配" : "占满屏幕";
+    applyTheme();
+    saveTheme();
+  });
+
+  // 时间颜色
+  $timeColor.addEventListener("input", () => {
+    theme.timeColor = $timeColor.value;
+    applyTheme();
+    saveTheme();
+  });
+
+  // 背景颜色
+  $bgColor.addEventListener("input", () => {
+    theme.bg = $bgColor.value;
+    applyTheme();
+    saveTheme();
+  });
+
+  // 默认按钮
+  $resetTimeColor.addEventListener("click", () => {
+    theme.timeColor = DEFAULTS.timeColor;
+    $timeColor.value = theme.timeColor;
+    applyTheme();
+    saveTheme();
+  });
+  $resetBgColor.addEventListener("click", () => {
+    theme.bg = DEFAULTS.bg;
+    $bgColor.value = theme.bg;
+    applyTheme();
+    saveTheme();
+  });
+
+  // 窗口变化时：如果开了适配就重新计算
+  window.addEventListener("resize", () => {
+    if (theme.fitFullscreen){
+      applyTheme();
+    }
+  });
+
+  // 点击空白：隐藏/显示 UI（保留原功能）
   document.addEventListener("click", (e) => {
     if (e.target.tagName === "BUTTON") return;
+    openSettings(false);
     $wrap.classList.toggle("hide-ui");
   });
 
+  // 快捷键（保留+P）
   document.addEventListener("keydown", (e) => {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+
     if (e.code === "Space"){ e.preventDefault(); toggleStartPause(); }
     if (e.key === "l" || e.key === "L") lap();
     if (e.key === "s" || e.key === "S") split();
     if (e.key === "t" || e.key === "T") toggleDisplay();
     if (e.key === "r" || e.key === "R") resetAll();
     if (e.key === "f" || e.key === "F") toggleFullscreen();
+    if (e.key === "p" || e.key === "P") openSettings();
   });
 
+  // ===================== 初始化：加载主题+状态，并同步 UI 控件 =====================
+  loadTheme();
+  applyTheme();
+
+  $timeSize.value = String(clamp(theme.timeSizePx, 60, 800));
+  $timeColor.value = theme.timeColor;
+  $bgColor.value = theme.bg;
+  $fitBtn.textContent = theme.fitFullscreen ? "关闭适配" : "占满屏幕";
+
+  loadState();
   render();
 })();
 </script>

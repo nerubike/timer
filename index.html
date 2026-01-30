@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>计时</title>
+  <style>
+    :root{
+      --bg:#0a0a0a;
+      --fg:#f2f2f2;
+      --muted:rgba(242,242,242,.65);
+      --panel:rgba(255,255,255,.06);
+      --panel2:rgba(255,255,255,.10);
+      --border:rgba(255,255,255,.12);
+    }
+    *{box-sizing:border-box}
+    body{
+      margin:0;
+      height:100vh;
+      background:var(--bg);
+      color:var(--fg);
+      font-family: system-ui,-apple-system,"Segoe UI",Roboto,Arial,"Noto Sans","PingFang SC","Microsoft YaHei",sans-serif;
+      overflow:hidden;
+    }
+    .wrap{
+      height:100vh;
+      width:100vw;
+      display:flex;
+      flex-direction:column;
+      justify-content:center;
+      align-items:center;
+      gap:14px;
+      padding:18px;
+    }
+
+    .time{
+      font-variant-numeric: tabular-nums;
+      letter-spacing: .02em;
+      line-height:1;
+      font-weight: 500;
+      text-align:center;
+      font-size: clamp(72px, 22vw, 240px);
+      user-select:none;
+    }
+
+    .controls{
+      display:flex;
+      gap:10px;
+      flex-wrap:wrap;
+      justify-content:center;
+      align-items:center;
+      margin-top: 6px;
+    }
+    button{
+      border:1px solid var(--border);
+      background:var(--panel);
+      color:var(--fg);
+      padding:10px 14px;
+      border-radius: 14px;
+      cursor:pointer;
+      font-weight: 600;
+      font-size: 14px;
+      backdrop-filter: blur(6px);
+    }
+    button:hover{ background:var(--panel2); }
+    button.primary{
+      background:#2a7cff;
+      border-color: rgba(42,124,255,.5);
+    }
+    button.primary:hover{ background:#1f6df1; }
+    button:disabled{ opacity:.45; cursor:not-allowed; }
+
+    .laps{
+      width: min(720px, 96vw);
+      max-height: 28vh;
+      overflow:auto;
+      margin-top: 10px;
+      border-top:1px solid var(--border);
+      padding-top:10px;
+    }
+    .lap{
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:12px;
+      padding:10px 12px;
+      margin-bottom: 8px;
+      border:1px solid var(--border);
+      background:var(--panel);
+      border-radius: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    .lap .left{
+      display:flex; flex-direction:column; gap:2px;
+      min-width: 160px;
+    }
+    .lap small{ color:var(--muted); }
+
+    .hide-ui .controls,
+    .hide-ui .laps{ display:none; }
+
+    .hint{
+      position:fixed;
+      right:10px;
+      bottom:10px;
+      color:rgba(242,242,242,.55);
+      font-size:12px;
+      user-select:none;
+    }
+    .hint kbd{
+      padding:2px 6px;
+      border:1px solid var(--border);
+      border-radius:8px;
+      background:var(--panel);
+      font-size:11px;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="wrap">
+    <div class="time" id="time">00:00</div>
+
+    <div class="controls" id="controls">
+      <button class="primary" id="startPause">开始</button>
+      <button id="lapBtn" disabled>总计</button>
+      <button id="splitBtn" disabled>分段</button>
+      <!-- 重置：去掉红色，样式与其他按钮一致 -->
+      <button id="resetBtn" disabled>重置</button>
+      <button id="fullscreenBtn">全屏</button>
+      <button id="toggleDisplayBtn" disabled>总计</button>
+      <!-- 清空记录 -> 清空 -->
+      <button id="clearLapsBtn" disabled>清空</button>
+    </div>
+
+    <div class="laps" id="laps" hidden></div>
+  </div>
+
+  <div class="hint">
+    快捷键：<kbd>Space</kbd>开始/暂停　
+    <kbd>L</kbd>总计　
+    <kbd>S</kbd>分段　
+    <kbd>T</kbd>切换显示　
+    <kbd>R</kbd>重置　
+    <kbd>F</kbd>全屏（点击空白隐藏UI）
+  </div>
+
+<script>
+(() => {
+  let running = false;
+  let lastPerf = 0;
+
+  let totalMs = 0;
+  let segmentMs = 0;
+
+  let displayMode = "total"; // "total" | "segment"
+
+  let laps = [];
+
+  // 两套编号：总计 1..n / 分段 1..n
+  let totalNo = 0;
+  let splitNo = 0;
+
+  let rafId = 0;
+
+  const $wrap = document.getElementById("wrap");
+  const $time = document.getElementById("time");
+
+  const $startPause = document.getElementById("startPause");
+  const $lapBtn = document.getElementById("lapBtn");
+  const $splitBtn = document.getElementById("splitBtn");
+  const $resetBtn = document.getElementById("resetBtn");
+  const $fullscreenBtn = document.getElementById("fullscreenBtn");
+  const $toggleDisplayBtn = document.getElementById("toggleDisplayBtn");
+  const $clearLapsBtn = document.getElementById("clearLapsBtn");
+  const $laps = document.getElementById("laps");
+
+  const pad2 = (n) => String(n).padStart(2, "0");
+
+  function formatMain(ms){
+    const totalS = Math.floor(ms/1000);
+    const s = totalS % 60;
+    const totalM = Math.floor(totalS/60);
+    const m = totalM % 60;
+    const h = Math.floor(totalM/60);
+    if (h > 0) return `${pad2(h)}:${pad2(m)}:${pad2(s)}`;
+    return `${pad2(m)}:${pad2(s)}`;
+  }
+
+  function formatLap(ms){
+    const cs = Math.floor(ms/10) % 100;
+    const totalS = Math.floor(ms/1000);
+    const s = totalS % 60;
+    const totalM = Math.floor(totalS/60);
+    const m = totalM % 60;
+    const h = Math.floor(totalM/60);
+    if (h > 0) return `${pad2(h)}:${pad2(m)}:${pad2(s)}.${pad2(cs)}`;
+    return `${pad2(m)}:${pad2(s)}.${pad2(cs)}`;
+  }
+
+  function updateButtons(){
+    $startPause.textContent = running ? "暂停" : (totalMs>0 || segmentMs>0 ? "继续" : "开始");
+    $lapBtn.disabled = !running;
+    $splitBtn.disabled = !running;
+    $resetBtn.disabled = (totalMs===0 && segmentMs===0 && laps.length===0);
+    $toggleDisplayBtn.disabled = (totalMs===0 && segmentMs===0);
+    $clearLapsBtn.disabled = (laps.length===0);
+
+    // 总计模式按钮显示“总计”，分段模式显示“分段”
+    $toggleDisplayBtn.textContent = (displayMode === "total") ? "总计" : "分段";
+  }
+
+  function render(){
+    const msToShow = (displayMode === "total") ? totalMs : segmentMs;
+    $time.textContent = formatMain(msToShow);
+    updateButtons();
+    renderLaps();
+  }
+
+  function renderLaps(){
+    if (laps.length === 0){
+      $laps.hidden = true;
+      $laps.innerHTML = "";
+      return;
+    }
+    $laps.hidden = false;
+
+    $laps.innerHTML = laps.map((x) => {
+      const label = x.type === "split" ? "分段" : "总计";
+
+      // 关键修改：把“本段”改为“分段{编号}”
+      const right = x.type === "split"
+        ? `分段${x.no} ${formatLap(x.ms)}　|　总计 ${formatLap(x.totalAt)}`
+        : `总计 ${formatLap(x.totalAt)}`;
+
+      return `
+        <div class="lap">
+          <div class="left">
+            <strong>${label} ${x.no}</strong>
+            <small>${new Date(x.ts).toLocaleString()}</small>
+          </div>
+          <div>${right}</div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  function tick(){
+    if (!running) return;
+    const now = performance.now();
+    const delta = now - lastPerf;
+    lastPerf = now;
+
+    totalMs += delta;
+    segmentMs += delta;
+
+    const msToShow = (displayMode === "total") ? totalMs : segmentMs;
+    $time.textContent = formatMain(msToShow);
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function start(){
+    if (running) return;
+    running = true;
+    lastPerf = performance.now();
+    tick();
+    render();
+  }
+
+  function pause(){
+    if (!running) return;
+    running = false;
+    cancelAnimationFrame(rafId);
+    render();
+  }
+
+  function toggleStartPause(){
+    running ? pause() : start();
+  }
+
+  function lap(){
+    if (!running) return;
+    totalNo += 1;
+    laps.unshift({
+      type: "lap",
+      no: totalNo,
+      ms: null,
+      totalAt: totalMs,
+      ts: Date.now()
+    });
+    render();
+  }
+
+  function split(){
+    if (!running) return;
+
+    splitNo += 1;
+    laps.unshift({
+      type: "split",
+      no: splitNo,
+      ms: segmentMs,
+      totalAt: totalMs,
+      ts: Date.now()
+    });
+
+    segmentMs = 0;
+    displayMode = "segment";
+    render();
+  }
+
+  function resetAll(){
+    running = false;
+    cancelAnimationFrame(rafId);
+
+    totalMs = 0;
+    segmentMs = 0;
+    displayMode = "total";
+    laps = [];
+    totalNo = 0;
+    splitNo = 0;
+
+    render();
+  }
+
+  function clearLaps(){
+    laps = [];
+    totalNo = 0;
+    splitNo = 0;
+    render();
+  }
+
+  function toggleDisplay(){
+    displayMode = (displayMode === "total") ? "segment" : "total";
+    render();
+  }
+
+  async function toggleFullscreen(){
+    try{
+      if (!document.fullscreenElement){
+        await document.documentElement.requestFullscreen();
+      }else{
+        await document.exitFullscreen();
+      }
+    }catch(e){}
+  }
+
+  $startPause.addEventListener("click", toggleStartPause);
+  $lapBtn.addEventListener("click", lap);
+  $splitBtn.addEventListener("click", split);
+  $resetBtn.addEventListener("click", resetAll);
+  $fullscreenBtn.addEventListener("click", toggleFullscreen);
+  $toggleDisplayBtn.addEventListener("click", toggleDisplay);
+  $clearLapsBtn.addEventListener("click", clearLaps);
+
+  document.addEventListener("click", (e) => {
+    if (e.target.tagName === "BUTTON") return;
+    $wrap.classList.toggle("hide-ui");
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.code === "Space"){ e.preventDefault(); toggleStartPause(); }
+    if (e.key === "l" || e.key === "L") lap();
+    if (e.key === "s" || e.key === "S") split();
+    if (e.key === "t" || e.key === "T") toggleDisplay();
+    if (e.key === "r" || e.key === "R") resetAll();
+    if (e.key === "f" || e.key === "F") toggleFullscreen();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
